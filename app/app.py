@@ -117,7 +117,7 @@ with tab1:
 with tab2:
     st.subheader("Historial de Horas Registradas")
     query_historial = """
-        SELECT e.nombre, h.cantidad_horas, h.justificacion, h.fecha_registro
+        SELECT e.nombre, h.cantidad_horas, h.justificacion,h.categoria_operacion, h.fecha_registro
         FROM horas_extra h
         JOIN empleados e ON h.empleado_num = e.numero_empleado
         ORDER BY h.fecha_registro DESC
@@ -192,16 +192,64 @@ def mostrar_graficas(df):
     col3, col4 = st.columns(2)
     
     with col3:
-        # Gráfica 3: Gráfico de dona (Donut chart) con colores específicos
-        df_just = df.groupby("justificacion")["cantidad_horas"].sum().reset_index()
-        fig_pie = px.pie(
-            df_just, names="justificacion", values="cantidad_horas",
-            title="Distribución por Justificación", hole=0.4,
-            color_discrete_sequence=px.colors.qualitative.Pastel
+        df_treemap = (
+            df.groupby(["categoria_operacion", "justificacion"], dropna=False)[
+                "cantidad_horas"
+            ]
+            .sum()
+            .reset_index()
         )
-        fig_pie.update_traces(textposition='inside', textinfo='percent+label')
-        fig_pie.update_layout(margin=dict(l=20, r=20, t=40, b=20), showlegend=False)
-        st.plotly_chart(fig_pie, use_container_width=True)
+        total_hrs = df_treemap["cantidad_horas"].sum()
+        df_treemap["porcentaje"] = (
+            (df_treemap["cantidad_horas"] / total_hrs * 100)
+            if total_hrs > 0
+            else 0
+        )
+
+        df_treemap["justificacion_corta"] = (
+            df_treemap["justificacion"]
+            .astype(str)
+            .str.replace(
+                "Actualización de base de datos de herramientas",
+                "Actualización BD<br>de herramientas",
+                regex=False,
+            )
+            .str.replace(
+                "Auditoría de Ground Support Equipment",
+                "Auditoría de<br>GSE",
+                regex=False,
+            )
+            .str.replace(
+                "Conciliación de herramienta calibrada",
+                "Conciliación de<br>herramienta",
+                regex=False,
+            )
+        )
+
+        fig_treemap = px.treemap(
+            df_treemap,
+            path=["categoria_operacion", "justificacion_corta"],
+            values="cantidad_horas",
+            color="categoria_operacion",
+            custom_data=["porcentaje"],
+            title="Distribución por Categoría y Justificación",
+            color_discrete_sequence=px.colors.qualitative.Set2,
+            height=540,
+        )
+        fig_treemap.update_traces(
+            texttemplate=(
+                "<b>%{label}</b><br>%{value:.0f} hrs"
+                " (%{customdata[0]:.1f}%)"
+            ),
+            textfont=dict(size=15),
+            textposition="middle center",
+        )
+        fig_treemap.update_layout(
+            margin=dict(l=10, r=10, t=45, b=10),
+            showlegend=False,
+            font=dict(size=14),
+        )
+        st.plotly_chart(fig_treemap, use_container_width=True)
 
     with col4:
         # Gráfica 4 NUEVA: Boxplot para ver la dispersión y valores atípicos
@@ -213,36 +261,61 @@ def mostrar_graficas(df):
         fig_box.update_layout(margin=dict(l=20, r=20, t=40, b=20), showlegend=False)
         st.plotly_chart(fig_box, use_container_width=True)
 
-    col5,col6 = st.columns(2)
-    with col5:
-        df_dia = df.groupby('dia_semana')['cantidad_horas'].sum().reset_index()
-        orden_dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
-        df_dia['dia_semana']=pd.Categorical(df_dia['dia_semana'], categories = orden_dias,ordered=True)
-        df_dia = df_dia.sort_values('dia_semana')
+    st.markdown("---")
+    tab_dia, tab_mes = st.tabs([
+        "Acumulado por dia de la semanda",
+        "Acumulado historico por mes"  
+    ])
+
+    with tab_dia:
+        df_dia = df.groupby("dia_semana", as_index=False)["cantidad_horas"].sum()
+        orden_dias = [
+            "Lunes",
+            "Martes",
+            "Miércoles",
+            "Jueves",
+            "Viernes",
+            "Sábado",
+            "Domingo",
+        ]
+        df_dia["dia_semana"] = pd.Categorical(
+            df_dia["dia_semana"], categories=orden_dias, ordered=True
+        )
+        df_dia = df_dia.sort_values("dia_semana")
+
         fig_dia = px.bar(
-            df_dia, x = 'dia_semana', y = 'cantidad_horas',
-            title='Axumulado por dia de la semana',
-            text_auto='.1f',
-            color_discrete_sequence=['#ED8936']
+            df_dia,
+            x="dia_semana",
+            y="cantidad_horas",
+            title="Acumulado por Día de la Semana",
+            text_auto=".1f",
+            color_discrete_sequence=["#ED8936"],
         )
         fig_dia.update_layout(margin=dict(l=20, r=20, t=40, b=20))
-        st.plotly_chart(fig_dia, use_container_width=True)
-    
-    with col6:
-        # Agrupar y ordenar por mes
-        df_mes = df.groupby('mes_nombre')['cantidad_horas'].sum().reset_index()
+        st.plotly_chart(
+            fig_dia, use_container_width=True, key="chart_acumulado_dia"
+        )
+
+    with tab_mes:
+        df_mes = df.groupby("mes_nombre", as_index=False)["cantidad_horas"].sum()
         orden_meses = list(meses.values())
-        df_mes['mes_nombre'] = pd.Categorical(df_mes['mes_nombre'], categories=orden_meses, ordered=True)
-        df_mes = df_mes.sort_values('mes_nombre')
-        
+        df_mes["mes_nombre"] = pd.Categorical(
+            df_mes["mes_nombre"], categories=orden_meses, ordered=True
+        )
+        df_mes = df_mes.sort_values("mes_nombre")
+
         fig_mes = px.bar(
-            df_mes, x='mes_nombre', y='cantidad_horas', 
-            title='Acumulado Histórico por Mes',
-            text_auto='.1f',
-            color_discrete_sequence=['#9F7AEA'] # Morado para contrastar
+            df_mes,
+            x="mes_nombre",
+            y="cantidad_horas",
+            title="Acumulado Histórico por Mes",
+            text_auto=".1f",
+            color_discrete_sequence=["#9F7AEA"],
         )
         fig_mes.update_layout(margin=dict(l=20, r=20, t=40, b=20))
-        st.plotly_chart(fig_mes, use_container_width=True)
+        st.plotly_chart(
+            fig_mes, use_container_width=True, key="chart_acumulado_mes"
+        )
 
     st.markdown("---")
     st.subheader("Pronóstico de Horas Extras (Próximas 4 semanas)")
